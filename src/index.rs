@@ -16,25 +16,6 @@ pub fn create_index(path: &str) -> sled::Db {
     db
 
 }
-
-pub fn enter_record(index: &sled::Db, key: &str, value: Entry) ->  Result<(), Box<dyn std::error::Error>> {
-
-
-    let mut files: HashSet<Entry> = if let Some(bytes) = index.get(key)? {
-        serde_json::from_slice(&bytes)?
-    }
-    else {
-        HashSet::<Entry>::new()
-    };
-
-
-    files.insert(value);
-    index.insert(key.to_string(), serde_json::to_vec(&files)?)?;
-
-    Ok(())
-
-}
-
 pub fn get_files(index: &sled::Db, key: &str) -> HashSet<Entry> {
 
     let files:HashSet<Entry>= if let Some(bytes) = index.get(key).unwrap() {

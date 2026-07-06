@@ -6,6 +6,7 @@ mod util;
 mod dir_walk;
 mod index;
 mod path_list;
+mod loading_screen;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -24,8 +25,11 @@ fn main() {
                     return;
                 }
             };
-            let (p, i) = make_posting(folder);
-            build_index(folder, p, i);
+
+            let spooder = loading_screen::SpiderSpinner::start();
+            let (p, _) = make_posting(folder);
+            build_index(folder, p);
+            spooder.stop();
         }
         "--search" => {
             let name = match args.get(2) {
@@ -108,7 +112,7 @@ fn make_posting(folder: &str) -> (sled::Db, sled::Db) {
 
 
 }
-fn build_index(folder: &str, postings: sled::Db, in_postings: sled::Db) {
+fn build_index(folder: &str, postings: sled::Db) {
     let path = Path::new(folder);
     let index_db = index::create_index(path.to_str().unwrap());
 
@@ -118,7 +122,6 @@ fn build_index(folder: &str, postings: sled::Db, in_postings: sled::Db) {
     let mut idx = HashMap::<String, Vec<index::Entry>>::new();
 
 
-    let mut i = 1;
 
     for file in paths {
         let file_name = file.file_name().unwrap().to_str().unwrap().to_string();
@@ -137,8 +140,8 @@ fn build_index(folder: &str, postings: sled::Db, in_postings: sled::Db) {
 
 
 
-        print!("Done file: {}\r", i);
-        i += 1;
+
+
     }
 
     for (trigram, postings) in idx {
@@ -175,7 +178,6 @@ fn search_index(name: &str, postings: sled::Db) {
 
 
 
-    let mut i = 1;
     let files = res.iter().collect::<Vec<_>>();
     for (i, path) in files.iter().enumerate() {
         let file_name = &path.file_name;
