@@ -11,7 +11,7 @@ pub fn create_path_list(path: &str) -> sled::Db {
 }
 
 
-pub fn get_path(db: &sled::Db, no: u32) -> PathBuf {
+pub fn get_path(db: &sled::Db, no: u64) -> PathBuf {
 
     let bytes = db.get(no.to_be_bytes()).unwrap().expect("File not found... Wat?");
 
@@ -20,12 +20,12 @@ pub fn get_path(db: &sled::Db, no: u32) -> PathBuf {
 
 }
 
-pub fn get_path_inv(db: &sled::Db, path: &str) -> u32 {
+pub fn get_path_inv(db: &sled::Db, path: &str) -> u64 {
 
     let bytes = db.get(path).unwrap().expect("File not found... Wat?");
 
     let arr = bytes.as_ref().try_into().unwrap();
-    u32::from_be_bytes(arr)
+    u64::from_be_bytes(arr)
 
 
 

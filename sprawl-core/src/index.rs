@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use std::hash::Hash;
 use serde::{Deserialize, Serialize};
 
-#[derive(Hash, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Hash, Eq, PartialEq, Serialize, Deserialize, Debug)]
 pub struct Entry {
-    pub dir: u32,
+    pub dir: u64,
     pub file_name: String,
 }
 pub fn create_index(path: &str) -> sled::Db {
