@@ -16,14 +16,21 @@ pub fn create_index(path: &str) -> sled::Db {
     db
 
 }
-pub fn get_files(index: &sled::Db, key: &str) -> HashSet<Entry> {
+pub fn get_files(index: &sled::Db, key: &str) -> HashSet<u32> {
 
-    let files:HashSet<Entry>= if let Some(bytes) = index.get(key).unwrap() {
-        serde_json::from_slice(&bytes).unwrap()
+    let (files, _) :(HashSet<u64>, usize)= if let Some(bytes) = index.get(bincode::serde::encode_to_vec(key, bincode::config::standard()).unwrap()).unwrap() {
+        bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).unwrap() //Error here
     } else {
-        HashSet::<Entry>::new()
+        (HashSet::<u64>::new(), 0)
     };
 
-    files
+
+
+    let files32: HashSet<u32> = files
+        .iter()
+        .map(|u| *u as u32)
+    .collect();
+
+    files32
 }
 

@@ -1,16 +1,15 @@
 mod update_helper;
 
-use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::thread::sleep;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration};
 use windows::Win32::System::Ioctl::*;
 use std::process::*;
 use std::sync::atomic::{AtomicI64, Ordering};
-use sprawl_core::{win_helper};
+use sprawl_core::{doc_store, win_helper};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
-use sprawl_core::index::{create_index, Entry};
+use sprawl_core::index::{create_index};
 use sprawl_core::path_list::create_path_list;
 use sprawl_core::util::{pause_file};
 use sprawl_core::win_helper::{get_filename, get_frn_from_record, get_parent_frn_from_record, get_volume, query_journal};
@@ -39,19 +38,31 @@ fn main() {
     let inv_postings = create_path_list(&*(load_last_path() + "SprawlInvPostings"));
     let postings = create_path_list(&*(load_last_path() + r"SprawlPostings"));
     let db = create_index(&*(load_last_path()));
+    let (doc_id, i_doc_id) = (doc_store::make_docstore(&*load_last_path().as_str()), doc_store::make_docstore(&(load_last_path().to_string() + "Inv").as_str()));
+
+
+    // for res in doc_id.iter() {
+    //
+    //     let (key,value) = res.unwrap();
+    //
+    //     let (key, _): (Entry, _) = bincode::serde::decode_from_slice(&key, bincode::config::standard()).unwrap();
+    //     let (val, _) : (u32, _) = bincode::serde::decode_from_slice(&value, bincode::config::standard()).unwrap();
+    //
+    //     println!("{:?} to {}", key, val);
+    // }
+
 
 
     let handle = match get_volume(r"\\.\C:") {
         Ok(handle) => handle,
         Err(e) => { println!("{:?}", e);sleep(Duration::from_secs(5)); return; }
     };
-
     //Wait for pipe
     start_pipe_listener(); //Getting piped mmfg~
 
     loop {
 
-        let (res, str) = pause_file();
+        let (res, _) = pause_file();
         if res {
             println!("Pausing file");
             std::process::exit(0);
@@ -70,6 +81,8 @@ fn main() {
 
         LAST_SAFE_USN.store(data.NextUsn, Ordering::SeqCst);
 
+
+
         while start_usn < target_usn {
             let usn_params = query_journal(data, start_usn);
 
@@ -85,6 +98,8 @@ fn main() {
                     unsafe { &*(buffer.as_ptr().add(offset) as *const USN_RECORD_V3) };
                 if record.RecordLength == 0 { break; }
 
+
+
                 let mut advance = record.RecordLength as usize;
 
                 let parent_frn_slice: [u8; 16] = record.ParentFileReferenceNumber.Identifier.try_into().unwrap();
@@ -97,6 +112,12 @@ fn main() {
                     Some(p) => String::from_utf8(p.to_vec()).unwrap(),
                     None => "Path not found".to_string(),
                 };
+
+                if is_under_sprawl_indexes(&parent_path) {
+                    offset += advance;
+                    continue;
+                }
+
 
                 let reason = decode_reason(record.Reason);
 
@@ -133,17 +154,17 @@ fn main() {
                         }
 
                         (true, true, false) => {
-                            handle_rename_and_move(&db, &old_name, &new_name, old_parent_frn, new_parent_frn);
+                            handle_rename_and_move(&db, &old_name, &new_name, old_parent_frn, new_parent_frn, &(doc_id), &(i_doc_id));
                         }
-
                         (false, true, true) => {
                             let new_parent_path = String::from_utf8(inv_postings.get(new_parent_frn.to_be_bytes()).unwrap().unwrap().to_vec()).unwrap();
                             let new_full_path = format!("{}\\{}", new_parent_path, new_name);
-                            index_new_subtree(&db, &postings, &inv_postings, &new_full_path);
+                            index_new_subtree(&db, &postings, &inv_postings, &new_full_path, &doc_id, &i_doc_id, load_last_did());
                         }
 
                         (false, true, false) => {
-                            handle_file_cd(&db, &new_name, new_parent_frn, false);
+                            let did = load_last_did();
+                            handle_file_cd(&db, &new_name, new_parent_frn, false, &i_doc_id, &doc_id, did);
                         }
 
                         (true, false, true) => {
@@ -151,7 +172,7 @@ fn main() {
                         }
 
                         (true, false, false) => {
-                            handle_file_cd(&db, &old_name, old_parent_frn, true);
+                            handle_file_cd(&db, &old_name, old_parent_frn, true, &i_doc_id, &doc_id, load_last_did());
                         }
 
                         (false, false, _) => {}
@@ -173,7 +194,7 @@ fn main() {
                             inv_postings.insert(frn.to_be_bytes(), final_path.as_bytes().to_vec());
                             postings.insert(final_path.as_bytes().to_vec(), frn.to_be_bytes().to_vec());
                         } else {
-                            handle_file_cd(&db, get_filename(record).as_str(), parent_frn as u64, false);
+                            handle_file_cd(&db, get_filename(record).as_str(), parent_frn as u64, false, &i_doc_id, &doc_id , load_last_did());
                         }
                     }
 
@@ -182,7 +203,7 @@ fn main() {
                         if (record.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0) != 0 {
                             handle_remove_from_dir(&postings, &inv_postings, parent_frn, &get_filename(record));
                         } else {
-                            handle_file_cd(&db, get_filename(record).as_str(), parent_frn, true);
+                            handle_file_cd(&db, get_filename(record).as_str(), parent_frn, true, &i_doc_id, &doc_id, load_last_did());
                         }
                     }
 
@@ -202,18 +223,42 @@ fn main() {
 
 }
 
-fn config_file() -> PathBuf {
+
+
+fn is_under_sprawl_indexes(path: &str) -> bool {
+    path.split('\\').any(|component| component.eq_ignore_ascii_case("SprawlIndexes"))
+}
+
+pub fn config_file() -> PathBuf {
     let mut p = std::env::current_exe().unwrap();
     p.set_file_name(".last_index_path.txt");
     p
 }
 
 
-fn load_last_path() -> String {
+pub fn load_last_path() -> String {
     std::fs::read_to_string(config_file())
         .expect("No index found. Run `--init <folder>` first.")
 
 }
+
+pub fn ds_file() -> PathBuf {
+    let mut p = std::env::current_exe().unwrap();
+    p.set_file_name(".las_doc_id.txt");
+    p
+}
+
+pub fn load_last_did() -> u32 {
+
+    let id = std::fs::read_to_string(ds_file()).unwrap();
+    id.parse::<u32>().unwrap()
+}
+
+pub fn save_did(id: u32) {
+    std::fs::write(ds_file(), id.to_string()).unwrap();
+}
+
+
 
 pub fn decode_reason(reason: u32) -> Vec<&'static str> {
     let mut reasons = Vec::new();

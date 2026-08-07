@@ -11,29 +11,33 @@ use windows::core::PCWSTR;
 
 const BUF_SIZE: usize = 64*1024;
 
-pub fn get_frn(path: &str) -> u64 {
-
+pub fn get_frn(path: &str) -> Option<u64> {
     let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
 
     let handle = unsafe {
         CreateFileW(
             PCWSTR(wide.as_ptr()),
-            0, // metadata only, don't need read access to file contents
+            0,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             None,
             OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS, // required to open a directory handle
+            FILE_FLAG_BACKUP_SEMANTICS,
             None,
-        ).unwrap()
+        ).ok()? // access denied, file vanished mid-walk, etc. -> None instead of panic
     };
 
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    unsafe {
-        GetFileInformationByHandle(handle, &mut info).unwrap();
+    let result = unsafe {
+        let ok = GetFileInformationByHandle(handle, &mut info).is_ok();
         windows::Win32::Foundation::CloseHandle(handle).ok();
+        ok
+    };
+
+    if !result {
+        return None;
     }
 
-    ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64
+    Some(((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64)
 }
 
 pub fn get_volume(vol: &str)  -> windows::core::Result<HANDLE>{
